@@ -67,6 +67,31 @@ void OpenFolder(const std::filesystem::path& folder) {
 
 #include "settings_video.inc"  // quality presets, anti-aliasing, V-Sync's automatic setting, picture adjustments
 
+// The screen the game is on, with 2 or more (bug #637). It shows where the game is now, also after it was moved by hand
+// (Win+Shift+Arrow): the row only moves it when changed, and the screen it is on is kept for the next start
+// (WindowPlacementPersistence::FollowFullscreenScreen).
+void MonitorRow(std::vector<MenuRow>& rows) {
+    const int count = aurora_get_display_count();
+    const int current = aurora_get_window_display();
+    if (count < 2 || current < 0) return;
+    // The system's name for each screen; the number too when two have the same one (two of one model) or it has none.
+    const auto name = [count](int index) {
+        std::string own = aurora_get_display_name(index);
+        bool shared = own.empty();
+        for (int i = 0; i < count && !shared; ++i) shared = i != index && own == aurora_get_display_name(i);
+        if (own.size() > 22) own.resize(22);
+        for (char& c : own) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (shared) own += (own.empty() ? "" : " ") + std::to_string(index + 1);
+        return own;
+    };
+    rows.push_back({"Monitor", name(current), "",
+                    [count, current](int step) {
+                        const int next = Cycle(current, step, count);
+                        aurora_move_to_display(next);
+                        WindowPlacementPersistence::FollowFullscreenScreen();
+                    }});
+}
+
 // ---- the rows of each tab ----
 void GraphicsRows(std::vector<MenuRow>& rows) {
     // Most used first: the first 8 rows show without scrolling. Display, Quality, Resolution and Frame rate (with V-Sync,
@@ -80,6 +105,7 @@ void GraphicsRows(std::vector<MenuRow>& rows) {
                         g_displayMode = static_cast<int>(aurora_get_display_mode());
                         RuntimeConfigFile::SetDisplayMode(std::string(kDisplayModeConfigNames[static_cast<size_t>(g_displayMode)]));
                     }});
+    MonitorRow(rows);
     QualityRow(rows);
     int res = 0;
     for (size_t i = 0; i < kResolutions.size(); ++i) if (std::fabs(kResolutions[i].scale - g_resolutionScale) < 0.001f) res = static_cast<int>(i);
