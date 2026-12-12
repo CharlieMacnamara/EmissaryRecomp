@@ -325,8 +325,21 @@ void ControlsRows(std::vector<MenuRow>& rows) {
             if (mappings[i].padButton == padButton) return mappings[i].nativeButton;
         return static_cast<uint32_t>(PAD_NATIVE_BUTTON_INVALID);
     };
+    // A GameCube controller has its own layout (IsGameCubePad): the two layouts below are for pads with shoulders and
+    // Back, which it doesn't have (bug report #635: they left its L, R and Z on nothing and B and X on each other), so
+    // its row puts its GameCube layout back instead, and its buttons go by their GameCube names.
+    const bool gameCube = PortIsGameCubePad(port);
+    if (gameCube) {
+        rows.push_back({"Button layout", "GAMECUBE", "", [port](int step) {
+                            if (step != 0) return;
+                            PADRestoreDefaultMapping(port);
+                            for (size_t i = 0; i < kControllerButtons.size(); ++i)
+                                PADSetAltButtonMapping(port, PADButtonMapping{PAD_NATIVE_BUTTON_INVALID, kControllerButtons[i].padButton});
+                            PADSerializeMappings();
+                        }, padHere, -1, {}, true});
+    }
     const bool nintendo = nativeFor(kControllerButtons[0].padButton) == FindNativeButton("east")->nativeButton;
-    rows.push_back({"Button layout", nintendo ? "NINTENDO" : "BY POSITION",
+    if (!gameCube) rows.push_back({"Button layout", nintendo ? "NINTENDO" : "BY POSITION",
                     "By position: A is the bottom face button, as on a GameCube pad. Nintendo: A on the right, B at the bottom, "
                     "as printed on Switch and Wii U pads.",
                     [port, nintendo](int) {
@@ -343,7 +356,8 @@ void ControlsRows(std::vector<MenuRow>& rows) {
     for (size_t i = 0; i < kControllerButtons.size(); ++i) {
         const uint16_t padButton = kControllerButtons[i].padButton;
         const bool waiting = g_rebind.active && g_rebind.kind == RebindKind::Controller && g_rebind.target == padButton;
-        std::string value = waiting ? "PRESS A BUTTON..." : NativeButtonForValue(nativeFor(padButton)).label;
+        const char* gameCubeName = gameCube ? GameCubePadButtonLabel(nativeFor(padButton)) : nullptr;
+        std::string value = waiting ? "PRESS A BUTTON..." : gameCubeName != nullptr ? gameCubeName : NativeButtonForValue(nativeFor(padButton)).label;
         std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
         rows.push_back({std::string("Button: ") + kControllerButtons[i].label, value,
                         padHere ? "A or Enter, then press the controller button to use for it."
