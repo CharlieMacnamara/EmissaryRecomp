@@ -371,7 +371,7 @@ static bool write_pipeline_cache_record(std::FILE* file, const PipelineCacheWrit
 
 static std::vector<PipelineCacheWrite> read_pipeline_cache_file(const std::string& path) {
   std::vector<PipelineCacheWrite> records;
-  std::FILE* file = std::fopen(path.c_str(), "rb");
+  std::FILE* file = fs_fopen(path, "rb");
   if (file == nullptr) {
     return records;
   }
@@ -448,7 +448,7 @@ static bool prepare_pipeline_cache_file() {
                      return a.firstFrameUsed < b.firstFrameUsed;
                    });
 
-  std::FILE* file = std::fopen(path.c_str(), "wb");
+  std::FILE* file = fs_fopen(path, "wb");
   if (file == nullptr) {
     Log.error("Failed to open pipeline cache '{}' for writing", path);
     pipeline_cache_abort();
