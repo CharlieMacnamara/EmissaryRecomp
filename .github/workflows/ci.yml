@@ -1,0 +1,127 @@
+name: CI
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    outputs:
+      extractor: ${{ steps.check.outputs.extractor }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: echo "extractor=$([ -f wiicompiled/runtime/tools/disc_extract_code/CMakeLists.txt ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  extractor:
+    needs: preflight
+    if: needs.preflight.outputs.extractor == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        if: runner.os == 'Windows'
+        with:
+          path: toolchain
+          key: ci-toolchain-${{ hashFiles('wiicompiled/Launcher/Prepare-PortableTools.ps1') }}
+      - name: Windows toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path toolchain\llvm-mingw\bin\clang.exe)) {
+            ./wiicompiled/Launcher/Prepare-PortableTools.ps1 -Destination "$PWD\toolchain"
+          }
+          "$PWD\toolchain\llvm-mingw\bin" | Out-File -Append $env:GITHUB_PATH
+          "$PWD\toolchain\CMake\bin" | Out-File -Append $env:GITHUB_PATH
+          "$PWD\toolchain\Ninja" | Out-File -Append $env:GITHUB_PATH
+      - name: Dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang
+      - name: Build extractor
+        run: |
+          cmake -S wiicompiled/runtime/tools/disc_extract_code -B build/ci-extractor -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/ci-extractor --target disc-extract-code --parallel 4
+
+  translator:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build wiicompiled/translator/src/Translator.Cli/Translator.Cli.csproj -c Release --nologo
+
+  launcher:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet run --project launcher/tests -c Release
+
+  aurora:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        if: runner.os == 'Windows'
+        with:
+          path: toolchain
+          key: ci-toolchain-${{ hashFiles('wiicompiled/Launcher/Prepare-PortableTools.ps1') }}
+      - name: Windows toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path toolchain\llvm-mingw\bin\clang.exe)) {
+            ./wiicompiled/Launcher/Prepare-PortableTools.ps1 -Destination "$PWD\toolchain"
+          }
+          "$PWD\toolchain\llvm-mingw\bin" | Out-File -Append $env:GITHUB_PATH
+          "$PWD\toolchain\CMake\bin" | Out-File -Append $env:GITHUB_PATH
+          "$PWD\toolchain\Ninja" | Out-File -Append $env:GITHUB_PATH
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo bash tools/linux-build-deps.sh
+      - name: Build aurora core
+        run: |
+          mkdir -p ci/aurora
+          cat > ci/aurora/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.25)
+          project(aurora_ci C CXX)
+          add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../wiicompiled/aurora-main" aurora)
+          EOF
+          args=(-S ci/aurora -B build/ci-aurora -G Ninja -DCMAKE_BUILD_TYPE=Release -DAURORA_SDL3_PROVIDER=vendor -DAURORA_SDL3_LIBUSB=ON)
+          if [[ $RUNNER_OS == Linux ]]; then
+            args+=("-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++")
+          fi
+          cmake "${args[@]}"
+          cmake --build build/ci-aurora --target aurora_core --parallel 4
